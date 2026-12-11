@@ -1,0 +1,36 @@
+name: Publish to nuget.org
+
+# Keyless publishing (nuget.org Trusted Publishing). Our Azure DevOps pipeline attaches the
+# .nupkg to a GitHub release of this repo; publishing that release runs this workflow, which
+# trades the GitHub OIDC token for a one-hour nuget.org API key and pushes the package.
+# No long-lived nuget.org key exists anywhere. The repo is public on purpose: the packages are public.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # GitHub OIDC token for nuget.org
+    steps:
+      - name: Download the package(s) attached to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir pkg
+          gh release download "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" --pattern "*.nupkg" --dir pkg
+          ls -l pkg
+
+      - name: NuGet login (OIDC -> temporary API key)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push to nuget.org
+        run: dotnet nuget push "pkg/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
